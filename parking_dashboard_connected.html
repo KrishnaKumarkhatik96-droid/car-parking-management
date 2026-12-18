@@ -1,0 +1,494 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Car Parking Management System</title>
+<style>
+:root{color-scheme:dark;--bg:#071426;--side:#0a1c33;--panel:#0b1d35;--line:#17304f;--txt:#e8eefc;--mut:#8fa6c8;--blue:#2f7bff;--ok:#22c55e;--bad:#ef4444}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--txt);font-family:Segoe UI,Calibri,Arial,sans-serif;display:flex;min-height:100vh}
+aside{width:230px;background:var(--side);border-right:1px solid var(--line);padding:18px 12px;flex-shrink:0}
+.logo{font-size:20px;font-weight:700;padding:6px 10px 18px}.logo small{display:block;font-weight:400;color:var(--mut);font-size:13px}
+nav button{display:block;width:100%;text-align:left;background:none;border:0;color:var(--txt);font-size:15px;padding:12px;border-radius:8px;cursor:pointer;margin-bottom:4px}
+nav button:hover{background:#12294a}nav button.on{background:var(--blue)}
+main{flex:1;padding:22px;min-width:0}
+header{display:flex;justify-content:space-between;align-items:flex-start;gap:10px;flex-wrap:wrap;margin-bottom:18px}
+h1{margin:0;font-size:26px}.sub{color:#5fa8ff;margin-top:4px}
+#clock{text-align:right;color:var(--mut)}
+.cards{display:grid;grid-template-columns:repeat(4,1fr);gap:14px;margin-bottom:18px}
+.card{border-radius:10px;padding:18px;display:flex;flex-direction:column;gap:6px}
+.card span{opacity:.85}.card b{font-size:30px}
+.c1{background:#1450d6}.c2{background:#15803d}.c3{background:#c8303f}.c4{background:#6d38d8}
+.row{display:grid;grid-template-columns:1.2fr 1fr;gap:16px}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:16px;overflow-x:auto}
+.panel h2{margin:0 0 12px;font-size:18px}
+.grid{display:grid;grid-template-columns:repeat(5,1fr);gap:8px}
+.slot{border-radius:6px;padding:8px 4px;text-align:center;font-size:12px;border:1px solid}
+.slot b{display:block;font-size:16px}
+.slot.free{background:#0b2e2a;border-color:#136b4b;color:#4ade80}
+.slot.res{background:#3a300f;border-color:#a16207;color:#facc15}
+.slot.alarm{background:#5b1020;border-color:#ff2d2d;color:#fff;animation:bl 1s infinite}
+@keyframes bl{50%{box-shadow:0 0 16px #ff2d2d}}
+.slot.book{background:#0f2a52;border-color:#2f7bff;color:#93c5fd}
+.slot.used{background:#3a1420;border-color:#8b2a3c;color:#fca5a5}
+table{width:100%;border-collapse:collapse;font-size:14px}
+th,td{text-align:left;padding:9px 8px;border-bottom:1px solid var(--line);white-space:nowrap}
+th{color:var(--mut);font-weight:600}
+input,select{background:#0d2340;border:1px solid var(--line);color:var(--txt);padding:11px;border-radius:8px;font-size:15px;width:100%;margin-bottom:12px}
+.btn{background:var(--blue);color:#fff;border:0;border-radius:8px;padding:11px 20px;font-size:15px;cursor:pointer}
+.btn.red{background:var(--bad)}
+.ok{color:#4ade80}.er{color:#fca5a5}.wn{color:#facc15}
+#log div{padding:6px 0;border-bottom:1px solid var(--line);font-size:14px}
+.form{max-width:420px}.msg{margin-top:12px;color:#4ade80}.msg.err{color:#fca5a5}
+@media(max-width:800px){body{flex-direction:column}aside{width:100%;padding:8px}nav{display:flex;overflow-x:auto;gap:4px}nav button{white-space:nowrap;width:auto}.logo{padding:6px}
+.cards{grid-template-columns:1fr 1fr}.row{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<aside>
+  <div class="logo">🚗 Car Parking<small>Management System</small></div>
+  <nav id="nav"></nav>
+</aside>
+<main>
+  <header>
+    <div><h1 id="ttl">Welcome to Car Parking Management System</h1><div class="sub">Park Smart • Drive Happy</div></div>
+    <div id="clock"></div>
+  </header>
+  <div id="view"></div>
+</main>
+
+<script>
+let N = 30;                       // total slots (changeable from Settings)
+let RATE = 20;                    // Rs per hour (changeable from Settings)
+let ADV = 20, PHONE = "";         // advance booking amount, company contact number (Settings)
+const MENU = [["dash","🏠 Dashboard"],["add","➕ Add Car"],["cars","📋 View Cars"],["search","🔍 Search Car"],
+              ["remove","🗑️ Remove Car"],["change","🔄 Change Slot"],["book","🌐 Online Booking"],["slots","🅿️ Available Slots"],["hist","🕒 Parking History"],["sensor","📡 Sensor System"],["settings","⚙️ Settings"]];
+let S = load() || seed();
+S.bookings = S.bookings || []; S.bk = S.bk || 2000;
+N = S.n || 30;
+RATE = S.rate || 20;
+ADV = S.adv ?? 20; PHONE = S.phone || "";
+let cur = "dash";
+
+function seed(){ return {token:1000, cars:[], hist:[]}; }   // starts empty, no demo data
+function load(){
+  // Read the shared parking state from the C++ server.
+  // Local storage is kept as a fallback if the page is opened without the server.
+  try{
+    const xhr = new XMLHttpRequest();
+    xhr.open("GET", "/api/state", false);
+    xhr.send();
+    if(xhr.status === 200){
+      const data = JSON.parse(xhr.responseText);
+      localStorage.setItem("parkdata", JSON.stringify(data));
+      return data;
+    }
+  }catch(e){}
+  try{ return JSON.parse(localStorage.getItem("parkdata")); }catch(e){ return null; }
+}
+function save(){
+  const payload = JSON.stringify(S);
+  try{ localStorage.setItem("parkdata", payload); }catch(e){}
+  // Synchronous save keeps the existing dashboard's action flow unchanged.
+  try{
+    const xhr = new XMLHttpRequest();
+    xhr.open("POST", "/api/state", false);
+    xhr.setRequestHeader("Content-Type", "application/json");
+    xhr.send(payload);
+    if(xhr.status < 200 || xhr.status >= 300)
+      console.error("C++ server save failed:", xhr.status, xhr.responseText);
+  }catch(e){
+    console.error("Could not connect to the C++ parking server.", e);
+  }
+}
+const esc = t => String(t).replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const fmt = t => new Date(t).toLocaleString("en-IN",{day:"2-digit",month:"short",year:"numeric",hour:"2-digit",minute:"2-digit"});
+
+// fee logic is same as the C++ code: round up to the next hour, minimum 1 hour
+function calc(t){
+  const mins = Math.floor((Date.now() - t) / 60000);
+  const hrs = Math.max(1, Math.ceil(mins / 60));
+  return {mins, fee: hrs * RATE};
+}
+const activeBk = () => S.bookings.filter(b => b.status === "BOOKED");
+const booked = i => activeBk().some(b => b.s === i);
+const avail = () => N - S.cars.length - activeBk().length;
+function freeSlot(){
+  for(let i = 1; i <= N; i++) if(!S.cars.some(c => c.s === i) && !booked(i)) return i;
+  return 0;
+}
+
+// ---------- views ----------
+function slotsHTML(click){
+  let h = '<div class="grid">';
+  for(let i = 1; i <= N; i++){
+    const c = S.cars.find(x => x.s === i);
+    const on = click ? ` onclick="sensorSlot(${i})" style="cursor:pointer"` : "";
+    if(click && WRONG && WRONG.k === i) h += `<div class="slot alarm"${on}><b>${i}</b>🔴 WRONG PARKING</div>`;
+    else if(!c && booked(i)){ const b = activeBk().find(x => x.s === i); h += `<div class="slot book"${on}><b>${i}</b>● Booked<br>${esc(b.v)}</div>`; }
+    else if(!c) h += `<div class="slot free"${on}><b>${i}</b>● Available</div>`;
+    else if(c.status === "ASSIGNED") h += `<div class="slot res"${on}><b>${i}</b>● Reserved<br>${esc(c.v)}</div>`;
+    else h += `<div class="slot used"${on}><b>${i}</b>● Occupied<br>${esc(c.v)}</div>`;
+  }
+  return h + "</div>";
+}
+function table(cols, rows){
+  if(!rows.length) return "<p style='color:var(--mut)'>No records found.</p>";
+  return "<table><tr>" + cols.map(c => `<th>${c}</th>`).join("") + "</tr>" +
+    rows.map(r => "<tr>" + r.map(x => `<td>${esc(x)}</td>`).join("") + "</tr>").join("") + "</table>";
+}
+const carRows = list => list.map(c => [c.token, c.v, c.d.replace(/_/g," "), c.m, c.s, c.bookingId || "WALK-IN", fmt(c.t), c.status || "PARKED"]);
+const carCols = ["Token","Car Number","Driver","Mobile","Slot","Booking ID / Type","Entry Time","Status"];
+
+const views = {
+  dash(){
+    const total = S.hist.reduce((a,h) => a + (h.total ?? h.fee), 0);
+    const recent = S.cars.slice(-8).reverse().map((c,i) => [i+1, c.v, c.s, c.d, new Date(c.t).toLocaleTimeString("en-IN",{hour:"2-digit",minute:"2-digit"})]);
+    return `<div class="cards">
+      <div class="card c1"><span>Total Cars</span><b>${S.cars.length}</b></div>
+      <div class="card c2"><span>Available Slots</span><b>${avail()}</b></div>
+      <div class="card c3"><span>Occupied Slots</span><b>${S.cars.length}</b></div>
+      <div class="card c4"><span>Total Collection</span><b>₹ ${total}</b></div></div>
+      <div class="row">
+        <div class="panel"><h2>🅿️ Parking Slots</h2>${slotsHTML()}</div>
+        <div class="panel"><h2>Recent Parking Records</h2>${table(["#","Car Number","Slot","Owner","Time"], recent)}</div>
+      </div>`;
+  },
+  add(){
+    return `<div class="panel form"><h2>Vehicle Entry</h2>
+      <input id="v" placeholder="Vehicle Number">
+      <input id="d" placeholder="Driver Name">
+      <input id="m" placeholder="Mobile Number" inputmode="numeric">
+      <button class="btn" onclick="addCar()">Park Car</button><div id="msg"></div></div>`;
+  },
+  cars(){ return `<div class="panel"><h2>Parked Cars</h2>${table(carCols, carRows(S.cars))}</div>`; },
+  search(){
+    return `<div class="panel"><h2>Search Car</h2>
+      <input id="q" placeholder="Vehicle number, driver or token" oninput="doSearch()">
+      <div id="res"></div></div>`;
+  },
+  remove(){
+    return `<div class="panel form"><h2>Vehicle Exit</h2>
+      <input id="t" placeholder="Token number (e.g. 1001)" inputmode="numeric">
+      <button class="btn red" onclick="exitCar()">Exit Vehicle</button><div id="msg"></div></div>`;
+  },
+  change(){
+    const free = [];
+    for(let i = 1; i <= N; i++) if(!S.cars.some(c => c.s === i) && !booked(i)) free.push(i);
+    return `<div class="panel form"><h2>Change Slot</h2>
+      <input id="ct" placeholder="Token number (e.g. 1001)" inputmode="numeric">
+      <input id="ns" placeholder="New slot number (1-${N})" inputmode="numeric">
+      <button class="btn" onclick="changeSlot()">Update Slot</button><div id="msg"></div>
+      <p style="color:var(--mut);font-size:13px">Free slots: ${free.join(", ") || "none"}</p></div>`;
+  },
+  settings(){
+    return `<div class="panel form"><h2>Settings</h2>
+      <label style="color:var(--mut)">Total parking slots</label>
+      <input id="sn" type="number" min="1" max="200" value="${N}">
+      <label style="color:var(--mut)">Parking fee (Rs. per hour)</label>
+      <input id="sr" type="number" min="1" max="10000" value="${RATE}">
+      <label style="color:var(--mut)">Advance booking amount (Rs., 0 = no advance)</label>
+      <input id="sa" type="number" min="0" max="10000" value="${ADV}">
+      <label style="color:var(--mut)">Company contact number</label>
+      <input id="sp" placeholder="e.g. 9876543210" value="${esc(PHONE)}">
+      <button class="btn" onclick="setSlots()">Save</button><div id="msg"></div>
+      <p style="color:var(--mut);font-size:13px">Currently ${S.cars.length} cars parked. New rate applies to cars when they exit.</p></div>`;
+  },
+  sensor(){
+    const parked = S.cars.filter(c => c.status !== "ASSIGNED");
+    let ex;
+    const xc = S.cars.find(c => c.token === XPEND);
+    if(xc){
+      const r = calc(xc.t);
+      ex = `<p style="line-height:1.7">Vehicle: ${esc(xc.v)}<br>Slot: ${xc.s}<br>${bkInfo(xc, r)}Duration: ${r.mins} min<br>Parking Fee: ₹ ${r.fee}<br>Advance paid: ₹ ${xc.adv || 0}<br><b>Balance to pay: ₹ ${Math.max(0, r.fee - (xc.adv || 0))}</b></p>
+        <button class="btn" onclick="payGate(${xc.token})">Pay & Open Gate</button>
+        <button class="btn red" onclick="cancelX()">Cancel</button>`;
+    } else if(parked.length){
+      ex = `<select id="xs">${parked.map(c => `<option value="${c.token}">${esc(c.v)} (Slot ${c.s})</option>`).join("")}</select>
+        <button class="btn red" onclick="exitSense()">🚗 Car detected at EXIT gate</button>`;
+    } else ex = "<p style='color:var(--mut)'>No parked car to exit.</p>";
+    const light = WRONG
+      ? `<div class="panel" style="border-color:#ff2d2d;background:#3b0d18;margin-bottom:16px"><b>🔴 RED LIGHT - WRONG PARKING!</b><br>${esc(WRONG.v)} is in slot ${WRONG.k}. Move the car to slot ${WRONG.to}.</div>`
+      : `<div class="panel" style="margin-bottom:16px">🟢 Green light - all OK</div>`;
+    return `${light}<div class="row">
+      <div class="panel form"><h2>🚧 Entry Gate Sensor</h2>
+        <input id="eb" placeholder="Booking ID (optional, e.g. B-2001)"><input id="ed" placeholder="Driver Name"><input id="emob" placeholder="Mobile Number" inputmode="numeric">
+        <button class="btn" onclick="entrySense()">🚗 Car detected at ENTRY gate</button>
+        <p style="color:var(--mut);font-size:13px">Number plate is read automatically by the plate sensor (camera).</p></div>
+      <div class="panel form"><h2>🚧 Exit Gate Sensor</h2>${ex}</div></div>
+      <div class="panel" style="margin-top:16px"><h2>📡 Slot Sensors (click a slot = sensor detects a car there)</h2>${slotsHTML(true)}</div>
+      <div class="panel" style="margin-top:16px"><h2>Sensor Log</h2><div id="log">${logHTML()}</div></div>`;
+  },
+  book(){
+    const free = [];
+    for(let i = 1; i <= N; i++) if(!S.cars.some(c => c.s === i) && !booked(i)) free.push(i);
+    const rows = S.bookings.slice().reverse().map(b => `<tr><td>B-${b.id}</td><td>${esc(b.v)}</td><td>${esc(b.d.replace(/_/g," "))}</td><td>₹ ${b.adv || 0}</td><td>${b.hrs || "-"}</td><td>${b.s}</td><td>${fmt(b.at)}</td><td>${b.status}</td>
+      <td>${b.status === "BOOKED" ? `<button class="btn red" style="padding:6px 12px" onclick="cancelBk(${b.id})">Cancel</button>` : ""}</td></tr>`).join("");
+    return `<div class="row"><div class="panel form"><h2>🌐 Online Booking</h2>
+      <input id="bn" placeholder="Your Name">
+      <input id="bv" placeholder="Vehicle Number (e.g. MP09AB1234)">
+      <label style="color:var(--mut)">Arrival date and time</label><input id="bt" type="datetime-local">
+      <label style="color:var(--mut)">How long will you park? (hours)</label><input id="bh" type="number" min="1" max="72" value="1" oninput="bkEst()">
+      <p id="est" style="color:var(--mut);font-size:14px"></p>
+      <label style="color:var(--mut)">Slot</label>
+      <select id="bs"><option value="">Auto (first free slot)</option>${free.map(i => `<option value="${i}">Slot ${i}</option>`).join("")}</select>
+      <label style="color:var(--mut)">Advance amount (Rs.) - you can change it for this booking</label><input id="ba" type="number" min="0" max="10000" value="${ADV}" oninput="bkEst()">
+      <button class="btn" onclick="bookSlot()">Book Slot</button><div id="msg"></div>
+      ${PHONE ? `<p style="color:var(--mut);font-size:14px">📞 To book by phone, call: ${esc(PHONE)}</p>` : ""}</div>
+      <div class="panel"><h2>Bookings</h2>${S.bookings.length ? `<table><tr><th>ID</th><th>Car</th><th>Name</th><th>Advance</th><th>Hours</th><th>Slot</th><th>Arrival</th><th>Status</th><th></th></tr>${rows}</table>` : "<p style='color:var(--mut)'>No bookings yet.</p>"}</div></div>`;
+  },
+  slots(){ return `<div class="panel"><h2>Available Slots: ${avail()} / ${N}</h2>${slotsHTML()}</div>`; },
+  hist(){
+    return `<div class="panel"><h2>Parking History</h2>
+      <input id="hq" placeholder="Search by token number (e.g. 1001)" oninput="histSearch()">
+      <div id="hres">${histTable("")}</div></div>`;
+  }
+};
+
+// ---------- actions ----------
+function addCar(){
+  const v = document.getElementById("v").value.trim().toUpperCase();
+  const d = document.getElementById("d").value.trim().replace(/\s+/g,"_");
+  const m = document.getElementById("m").value.trim();
+  const msg = document.getElementById("msg");
+  const bad = t => { msg.className = "msg err"; msg.textContent = t; };
+  if(!v || !d || !m) return bad("Please fill all fields.");
+  if(S.cars.some(c => c.v === v)) return bad("This vehicle is already parked!");
+  const s = freeSlot();
+  if(!s) return bad("Parking Full");
+  S.token++;
+  S.cars.push({token:S.token, v, d, m, s, t:Date.now(), bookingId:"WALK-IN"});
+  save();
+  msg.className = "msg";
+  msg.textContent = `Parked! Slot ${s}, Token P-${S.token}`;
+}
+function doSearch(){
+  const q = document.getElementById("q").value.trim().toLowerCase().replace(/^p-/,"");
+  const hit = q ? S.cars.filter(c => c.v.toLowerCase().includes(q) || c.d.toLowerCase().includes(q) || String(c.token) === q) : [];
+  document.getElementById("res").innerHTML = q ? table(carCols, carRows(hit)) : "";
+}
+function exitCar(){
+  const t = parseInt(document.getElementById("t").value.replace(/\D/g,""));
+  const msg = document.getElementById("msg");
+  const c = S.cars.find(x => x.token === t);
+  if(!c){ msg.className = "msg err"; msg.textContent = "Token not found!"; return; }
+  const r = calc(c.t);
+  msg.className = "msg";
+  msg.innerHTML = `<p style="color:var(--txt);line-height:1.7">Vehicle: ${esc(c.v)}<br>Driver: ${esc(c.d.replace(/_/g," "))}<br>Slot: ${c.s}<br>${bkInfo(c, r)}Duration: ${r.mins} min<br>Parking Fee: ₹ ${r.fee}<br>Advance paid: ₹ ${c.adv || 0}<br><b>Balance to pay: ₹ ${Math.max(0, r.fee - (c.adv || 0))}</b></p>
+    <button class="btn" onclick="pay(${c.token})">Confirm Payment</button>
+    <button class="btn red" onclick="show('remove')">Cancel</button>`;
+}
+function pay(t){
+  const i = S.cars.findIndex(x => x.token === t);
+  if(i < 0) return;
+  const c = S.cars[i], r = calc(c.t);
+  S.hist.push({...c, out:Date.now(), mins:r.mins, fee:r.fee, adv:c.adv || 0, total:Math.max(r.fee, c.adv || 0)});
+  S.cars.splice(i, 1);
+  save();
+  const msg = document.getElementById("msg");
+  msg.className = "msg";
+  msg.textContent = `Payment successful! ₹ ${Math.max(0, r.fee - (c.adv || 0))} received. Slot ${c.s} is now available.`;
+}
+
+function changeSlot(){
+  const t = parseInt(document.getElementById("ct").value.replace(/\D/g,""));
+  const n = parseInt(document.getElementById("ns").value);
+  const msg = document.getElementById("msg");
+  const bad = x => { msg.className = "msg err"; msg.textContent = x; };
+  const c = S.cars.find(x => x.token === t);
+  if(!c) return bad("Token not found!");
+  if(!(n >= 1 && n <= N)) return bad("Slot must be between 1 and " + N + ".");
+  if(n === c.s) return bad("Car is already in slot " + n + ".");
+  if(S.cars.some(x => x.s === n) || booked(n)) return bad("Slot " + n + " is already occupied or booked.");
+  const old = c.s;
+  c.s = n;
+  save();
+  show("change");
+  const m2 = document.getElementById("msg");
+  m2.className = "msg";
+  m2.textContent = `Done! ${c.v} moved from slot ${old} to slot ${n}.`;
+}
+
+function setSlots(){
+  const n = parseInt(document.getElementById("sn").value);
+  const msg = document.getElementById("msg");
+  const bad = x => { msg.className = "msg err"; msg.textContent = x; };
+  const r = parseInt(document.getElementById("sr").value);
+  if(!(n >= 1 && n <= 200)) return bad("Slots: enter a number between 1 and 200.");
+  if(!(r >= 1 && r <= 10000)) return bad("Fee: enter a valid amount per hour.");
+  const adv = parseInt(document.getElementById("sa").value) || 0;
+  const ph = document.getElementById("sp").value.trim();
+  if(!(adv >= 0 && adv <= 10000)) return bad("Advance: enter a valid amount (0 = no advance).");
+  if(ph.length > 15) return bad("Company number is too long.");
+  const top = Math.max(0, ...S.cars.map(c => c.s), ...activeBk().map(b => b.s));
+  if(n < top) return bad(`Slot ${top} is occupied. Change or remove that car first.`);
+  S.n = n; N = n; S.rate = r; RATE = r; S.adv = adv; ADV = adv; S.phone = ph; PHONE = ph;
+  save();
+  show("settings");
+  const m2 = document.getElementById("msg");
+  m2.className = "msg";
+  m2.textContent = `Done! Slots = ${n}, fee = Rs. ${r}/hour, advance = Rs. ${adv}.`;
+}
+
+let LOG = [], XPEND = null, WRONG = null;
+// Number plate sensor (simulated camera): reads a plate automatically
+function readPlate(){
+  const L = () => String.fromCharCode(65 + Math.floor(Math.random() * 26));
+  const D = n => String(Math.floor(Math.random() * Math.pow(10, n))).padStart(n, "0");
+  let p;
+  do { p = "MP" + D(2) + L() + L() + D(4); } while(S.cars.some(c => c.v === p));
+  return p;
+}
+function logHTML(){
+  return LOG.length ? LOG.map(l => `<div class="${l.k}">${l.t} - ${esc(l.m)}</div>`).join("") : "<div style='color:var(--mut)'>No sensor events yet.</div>";
+}
+function say(m, k){
+  LOG.unshift({t:new Date().toLocaleTimeString("en-IN"), m, k:k || ""});
+  LOG = LOG.slice(0, 10);
+  const el = document.getElementById("log");
+  if(el) el.innerHTML = logHTML();
+}
+// Entry gate sensor: detects car, assigns slot + token automatically
+function entrySense(){
+  let d = document.getElementById("ed").value.trim().replace(/\s+/g,"_");
+  let m = document.getElementById("emob").value.trim();
+  const bid = document.getElementById("eb").value.trim().toUpperCase().replace(/^B-/, "");
+  let v, s, bk = null;
+  if(bid){
+    bk = S.bookings.find(b => String(b.id) === bid && b.status === "BOOKED");
+    if(!bk) return say("Entry sensor: booking not found or already used.", "er");
+    v = bk.v; s = bk.s; d = bk.d; m = bk.m;
+  } else {
+    if(!d || !m) return say("Entry sensor: enter driver name and mobile number first.", "er");
+    s = freeSlot();
+    if(!s) return say("Entry sensor: Parking Full - gate CLOSED.", "er");
+    v = readPlate();
+  }
+  say(`Number plate sensor: plate ${v} detected${bk ? " (online booking B-" + bk.id + ")" : ""}.`, "wn");
+  if(bk) bk.status = "USED";
+  S.token++;
+  S.cars.push({token:S.token, v, d, m, s, t:Date.now(), status:"ASSIGNED", bookingId: bk ? "B-" + bk.id : "WALK-IN", adv: bk ? bk.adv || 0 : 0, hrs: bk ? bk.hrs || 0 : 0});
+  save();
+  say(`Entry sensor: ${v} detected. Gate OPEN. Token P-${S.token}. Go to slot ${s}.`, "ok");
+  show("sensor");
+}
+// Slot sensor: checks whether the car parked in the correct slot
+function sensorSlot(k){
+  const occ = S.cars.find(c => c.s === k);
+  if(occ && occ.status !== "ASSIGNED") return say(`Slot ${k} sensor: already OCCUPIED by ${occ.v}.`, "wn");
+  const p = S.cars.filter(c => c.status === "ASSIGNED");
+  if(!p.length) return say(`Slot ${k} sensor: car detected but no entry token! Unauthorized parking.`, "er");
+  const hit = p.find(c => c.s === k);
+  if(!hit){
+    WRONG = {k, v:p[0].v, to:p[0].s};
+    say(`Slot ${k} sensor: WRONG PARKING - ${p[0].v}, please move the car to slot ${p[0].s}!`, "er");
+    return show("sensor");
+  }
+  WRONG = null;
+  hit.status = "PARKED";
+  hit.t = Date.now();
+  save();
+  say(`Slot ${k} sensor: RIGHT PARKING - PARKING CONFIRMED. ${hit.v}, Token P-${hit.token}.`, "ok");
+  show("sensor");
+}
+// Exit gate sensor: detects car, shows fee, opens gate after payment
+function exitSense(){
+  const t = parseInt(document.getElementById("xs").value);
+  const c = S.cars.find(x => x.token === t);
+  if(!c) return;
+  XPEND = t;
+  say(`Exit sensor: ${c.v} detected at exit gate. Pay the fee.`, "wn");
+  show("sensor");
+}
+function cancelX(){ XPEND = null; show("sensor"); }
+function payGate(t){
+  const i = S.cars.findIndex(x => x.token === t);
+  if(i < 0) return;
+  const c = S.cars[i], r = calc(c.t);
+  S.hist.push({...c, out:Date.now(), mins:r.mins, fee:r.fee, adv:c.adv || 0, total:Math.max(r.fee, c.adv || 0)});
+  S.cars.splice(i, 1);
+  XPEND = null;
+  save();
+  say(`Payment ₹ ${Math.max(0, r.fee - (c.adv || 0))} received. Slot ${c.s} sensor: CLEAR. Exit gate OPEN. Thank you!`, "ok");
+  show("sensor");
+}
+
+function histTable(q){
+  q = q.trim().toLowerCase().replace(/^p-/, "");
+  const list = S.hist.filter(h => !q || String(h.token).includes(q) || h.v.toLowerCase().includes(q));
+  const rows = list.slice().reverse().map(h => [h.token, h.v, h.d.replace(/_/g," "), h.s, (h.bookingId && h.bookingId !== "WALK-IN") ? "ONLINE BOOKING (" + h.bookingId + ")" : "WALK-IN", fmt(h.t), fmt(h.out), h.mins + " min", "₹ " + h.fee, "₹ " + (h.adv || 0), "₹ " + Math.max(0, h.fee - (h.adv || 0))]);
+  return table(["Token","Car Number","Driver","Slot","Entry Type","Entry","Exit","Duration","Fee","Advance","Paid at exit"], rows);
+}
+function histSearch(){
+  document.getElementById("hres").innerHTML = histTable(document.getElementById("hq").value);
+}
+
+function bookSlot(){
+  const g = id => document.getElementById(id).value.trim();
+  const d = g("bn").replace(/\s+/g,"_"), m = "-", v = g("bv").toUpperCase().replace(/\s+/g,""), at = new Date(g("bt")).getTime();
+  const msg = document.getElementById("msg");
+  const bad = x => { msg.className = "msg err"; msg.textContent = x; };
+  if(!d || !v) return bad("Please fill your name and vehicle number.");
+  const adv = parseInt(g("ba")) || 0;
+  if(!(adv >= 0 && adv <= 10000)) return bad("Advance: enter a valid amount.");
+  const hrs = parseInt(g("bh"));
+  if(!(hrs >= 1 && hrs <= 72)) return bad("Enter parking time in hours (1 to 72).");
+  if(isNaN(at)) return bad("Please choose arrival date and time.");
+  if(S.cars.some(c => c.v === v) || activeBk().some(b => b.v === v)) return bad("This vehicle is already parked or booked.");
+  let s = g("bs") ? parseInt(g("bs")) : freeSlot();
+  if(!s) return bad("Parking Full - no slot available to book.");
+  if(S.cars.some(c => c.s === s) || booked(s)) return bad("Slot " + s + " is not free.");
+  S.bk++;
+  S.bookings.push({id:S.bk, d, m, v, s, at, adv, hrs, status:"BOOKED"});
+  save();
+  show("book");
+  const m2 = document.getElementById("msg");
+  m2.className = "msg";
+  m2.textContent = `${adv ? "Advance ₹ " + adv + " paid. " : ""}Booking confirmed! Booking ID B-${S.bk}, Slot ${s}. Give this ID at the entry gate.`;
+}
+function cancelBk(id){
+  const b = S.bookings.find(x => x.id === id);
+  if(b && b.status === "BOOKED"){
+    b.status = "CANCELLED"; save(); show("book");
+    const m2 = document.getElementById("msg");
+    m2.className = "msg";
+    m2.textContent = `Booking B-${b.id} cancelled. Advance ₹ ${b.adv || 0} refunded.`;
+    return;
+  }
+  show("book");
+}
+
+function bkEst(){
+  const h = parseInt(document.getElementById("bh").value) || 0;
+  const ba = document.getElementById("ba");
+  const adv = parseInt(ba && ba.value) || 0;
+  const fee = h * RATE;
+  document.getElementById("est").textContent = h > 0
+    ? `Estimated fee for ${h} hour(s): ₹ ${fee}. Advance: ₹ ${adv}. Balance at exit: about ₹ ${Math.max(0, fee - adv)} (final fee depends on actual parking time).`
+    : "";
+}
+function bkInfo(c, r){
+  if(!c.hrs) return "";
+  const x = r.mins - c.hrs * 60;
+  return `Booked for: ${c.hrs} hr<br>` + (x > 0 ? `<b style="color:#facc15">Extra time: ${x} min (charged)</b><br>` : "");
+}
+
+// ---------- page ----------
+function show(v){
+  cur = v;
+  document.getElementById("view").innerHTML = views[v]();
+  if(v === "book" && document.getElementById("est")) bkEst();
+  document.getElementById("nav").innerHTML = MENU.map(([k,l]) =>
+    `<button class="${k === v ? "on" : ""}" onclick="show('${k}')">${l}</button>`).join("");
+}
+function tick(){
+  const d = new Date();
+  document.getElementById("clock").innerHTML =
+    d.toLocaleDateString("en-IN",{day:"2-digit",month:"short",year:"numeric"}) + "<br>" +
+    d.toLocaleTimeString("en-IN",{hour:"2-digit",minute:"2-digit"});
+}
+setInterval(tick, 1000); tick(); show("dash");
+</script>
+</body>
+</html>
